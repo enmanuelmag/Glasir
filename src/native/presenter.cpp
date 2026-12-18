@@ -105,7 +105,8 @@ int format_index(PixelFormat f) {
 // present.hlsl's b0.
 struct PictureConstants {
     UINT format, source, output;
-    float paper_white, width, height, pad[2];
+    float paper_white, width, height;
+    UINT chroma, pad;
 };
 static_assert(sizeof(PictureConstants) == 32);
 
@@ -827,7 +828,7 @@ FrameDesc Presenter::convert(const Convert &c, Upload &upload) {
                              203.0f,
                              float(layout_.width),
                              float(layout_.height),
-                             {}};
+                             UINT(c.chroma), 0u};
     l->SetGraphicsRoot32BitConstants(0, 8, &k, 0);
     l->SetGraphicsRootDescriptorTable(1, srv_heap_->GetGPUDescriptorHandleForHeapStart());
     l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -979,7 +980,7 @@ bool Presenter::draw(const Draw &d) {
                                  d.paper_white,
                                  float(d.picture.width),
                                  float(d.picture.height),
-                                 {}};
+                                 0u, 0u};
         l->SetGraphicsRoot32BitConstants(0, 8, &k, 0);
         l->SetGraphicsRootDescriptorTable(1, gpu);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

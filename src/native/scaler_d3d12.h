@@ -21,7 +21,9 @@
 //
 // A picture already its rectangle's size, without Sharpen, goes by untouched.
 #pragma once
+#include "../common/antialiasing.h"
 #include "d3d12_util.h"
+#include "dlaa.h"
 #include "seams.h"
 
 #include <algorithm>
@@ -122,9 +124,10 @@ public:
     bool active() const override { return true; }
     bool init(ID3D12Device *device, std::string &why) override;
     FrameDesc record(const StageFrame &f) override;
-    // Called before either scaler, including when no resize is needed.
-    FrameDesc fxaa(const StageFrame &f);
-    void release_fxaa(Gpu &gpu);
+    // Runs before either scaler, including at 1:1.
+    void forget() override { temporal_valid_ = false; }
+    void retire_unused_aa(Gpu &gpu, AntiAliasing mode);
+    FrameDesc antialias(const StageFrame &f, AntiAliasing mode, int quality);
     void release() override;
     // The end: the pipelines, heaps and the device go too (init() makes them again).
     void shutdown() override;
@@ -143,7 +146,12 @@ private:
         UINT rtv = 0;  // its slot in rtv_heap_
     };
     bool ensure(Target &t, UINT w, UINT h, DXGI_FORMAT format, Gpu &gpu);
-    FrameDesc pass(Gpu &gpu, ID3D12PipelineState *pso, const FrameDesc &in, Target &out, const float constants[12]);
+    FrameDesc pass(Gpu &gpu, ID3D12PipelineState *pso, const FrameDesc &in, Target &out, const float constants[12],
+                   ID3D12Resource *second = nullptr, ID3D12Resource *third = nullptr,
+                   ID3D12Resource *fourth = nullptr);
+    bool lookup(Gpu &gpu, ComPtr<ID3D12Resource> &tex, UINT w, UINT h, DXGI_FORMAT format,
+                const unsigned char *data, UINT pitch);
+    FrameDesc temporal(const StageFrame &f, bool neural);
     FrameDesc lanczos(Gpu &gpu, const FrameDesc &in, UINT w, UINT h);
     FrameDesc sharpen(Gpu &gpu, const FrameDesc &in);
 
@@ -156,9 +164,24 @@ private:
         fine_repair_pso_;
     ComPtr<ID3D12DescriptorHeap> srv_heap_, rtv_heap_;
     UINT srv_size_ = 0, rtv_size_ = 0, srv_next_ = 0;
+    ComPtr<ID3D12PipelineState> fxaa_pso_, blend_pso_;
+    struct SmaaPipelines {
+        ComPtr<ID3D12PipelineState> edges, weights;
+    } smaa_[4];
+    ComPtr<ID3D12Resource> area_, search_;
+    Target edges_, weights_, aa_;
+    // Independent of the enhancer and of generated frames. The history
+    // pair is also the output, so there is no extra full-size copy.
+    ComPtr<ID3D12PipelineState> temporal_luma_, temporal_cut_, temporal_motion_, temporal_resolve_;
+    Target history_[2], luma_history_[2], motion_, cut_;
+    Dlaa dlaa_;
+    Target dl_vectors_, dl_depth_, dl_color_;
+    ComPtr<ID3D12PipelineState> dl_vectors_ps_, dl_depth_ps_, dl_color_ps_, dl_resolve_ps_;
+    FrameDesc last_temporal_;
+    DXGI_FORMAT temporal_input_ = DXGI_FORMAT_UNKNOWN;
+    UINT temporal_slot_ = 0;
+    bool temporal_valid_ = false;
     Target mid_, easu_, lanczos_, sharp_, sharp_mid_;
-    Target fxaa_;
-    ComPtr<ID3D12PipelineState> fxaa_pso_;
     std::vector<std::pair<ComPtr<ID3D12Resource>, UINT64>> retired_;  // freed once the GPU is past them
     std::string way_;
 };

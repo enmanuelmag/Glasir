@@ -209,12 +209,35 @@ DLSS 5. Pick how under **Scaling**:
 
 - **Sharpen** (Off, Low, Medium, High): sharpens the picture on any GPU for
   next to no GPU time. High also brings up a game's grain.
-- **Anti-Aliasing** (native engine, off by default) applies FXAA 3.11
-  at capture resolution before scaling. In **Graphics** or **Tab → Frame
-  gen & scaling**, switch between **Off** and **FXAA**. At 1:1, leave
-  Supersample off and compare diagonal lines and game text. FXAA can
+- **Enhanced Chroma Reconstruction** (native engine, on by default) uses
+  brightness and colour edges to refine subsampled colour before RGB conversion,
+  anti-aliasing and scaling. It applies to NV12 and P010 (4:2:0) and YUY2
+  and UYVY (4:2:2). Switch it off in **Graphics** or **Tab → Frame gen & scaling**
+  to use linear interpolation. In `[video]`, `chroma = hybrid` enables the
+  feature and `chroma = linear` disables it.
+- **Anti-Aliasing** (native engine, off by default) runs at capture resolution
+  before scaling. In **Graphics** or **Tab → Frame
+  gen & scaling**, choose **Off**, **FXAA** (FXAA 3.11 Quality, one pass),
+  **SMAA 1x** (three passes), **Temporal AA** or
+  **NVIDIA DLAA**. With SMAA selected, **SMAA Quality**
+  offers Low, Medium, High (default) and Ultra. High and Ultra also search
+  diagonals and handle corners. At 1:1, leave
+  Supersample off and compare diagonal lines and game text. Spatial filters can
   soften game text. Glasir draws its own menu and HUD afterwards.
-  In `glasir.ini`, set `antialiasing = off` or `fxaa` under `[video]`.
+  In `glasir.ini`, set `antialiasing = off`, `fxaa`, `smaa`, `temporal` or `dlaa` under `[video]`.
+  Set `smaa_quality` to `low`, `medium`, `high` or `ultra`.
+  Temporal AA estimates motion from captured frames and blends matching
+  detail before scaling. A still input or a new history starts unfiltered.
+  The capture provides no game depth, camera jitter or motion vectors.
+  Fast motion, scene changes and HUD transitions can leave trails or
+  temporarily reduce filtering. This mode needs no NVIDIA runtime.
+  NVIDIA DLAA uses the RTX driver's NGX Super Sampling feature at 1:1
+  with the DLAA quality setting. It requires SDR and the optional
+  `engine/nvngx_dlss.dll` from the native DLSS 5 download. DLSS 5 enhancement
+  can stay off. Glasir estimates motion from video and supplies flat depth
+  and zero jitter. Expect different results from in-game DLAA, including
+  possible trails and softer text. If unavailable, the AA pass leaves the
+  input unchanged and the menu reports the failure.
 - **Supersample** (off by default): scales to 1440p, 4K or 8K first, then
   to the screen, for smoother edges at more GPU time.
 - For the most real detail, capture **larger** than the screen (a 4K mode

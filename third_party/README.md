@@ -12,10 +12,19 @@ binaries on the user's PC (see `docs/PLAN.md` and `THIRD-PARTY-NOTICES.md`).
 | `artcnn/` | ArtCNN `C4F16` mpv shader (`video.scaling = cnn`), installed to `engine\portable_config\shaders` | Artoriuz/ArtCNN tag `v1.6.2` (commit `f606e1f0ba7e`), `GLSL/ArtCNN_C4F16.glsl`, `LICENSE` | MIT, `artcnn/LICENSE` |
 | `anime4k/` | Anime4K v4 mpv shaders, mode A (`video.scaling = anime4k`), installed to `engine\portable_config\shaders` | bloc97/Anime4K tag `v4.0.1` (commit `4029bf701eca`), `glsl/Restore/` and `glsl/Upscale/`, `LICENSE` | MIT, `anime4k/LICENSE` (the two AutoDownscalePre files: the Unlicense, text at their top) |
 | `fxaa/` | FXAA 3.11 Quality shader for the native renderer | NVIDIA Graphics Samples SDK v3.00, [FXAA3_11.h](https://github.com/lyntel/GraphicsSamples/blob/3d30817ebeeade64fe6a4fc3aa1fe4265c29b6fd/samples/es3-kepler/FXAA/FXAA3_11.h), with an SPDX tag and normalized whitespace | BSD-3-Clause, notice in the header |
+| `smaa/` | SMAA 1x shader and area and search textures | [iryoku/smaa at 71c806a838bd](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d), `SMAA.hlsl` and `Textures/*.h` | MIT, `smaa/LICENSE.txt` |
+
+The SMAA files use normalized whitespace and SPDX tags in the code. The
+shader binds the D3D12 static samplers explicitly and writes zero at
+non-edges instead of discarding pixels, so previous edges cannot persist.
 
 ## SHA-256
 
 ```
+5455c20b2d1b4e9088a23679aa937ce69bdf62ab549c44944bd9a4d75c7fef20  smaa/AreaTex.h
+6088dabb2126729ddb2355b179ce0598e7c246406677b30395f22220695d69fe  smaa/LICENSE.txt
+54f616589151411cab64f5189734c9c41137f87b571f4b9b3dbe8ae8b52ef947  smaa/SearchTex.h
+e7896dec4d3a96b88f95ef5130715b664c34ef0a74c895d00cb6e8d0c8fe0426  smaa/SMAA.hlsl
 1fc5ddd40c27a9f09e35b4098600e840a7c215e6c9c7d91ee9539de40268c917  fxaa/FXAA3_11.h
 cf3cd150920ea310b4b1e2e4f11ab8d7221a9fc18755f4891a026563311b524c  reshade/include/reshade.hpp
 8d83ec8a620c48da7a20d975bd27b3345b24d3f0d5b78ae4c4fe633d61b804eb  reshade/include/reshade_api.hpp

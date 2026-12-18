@@ -225,6 +225,10 @@ void Renderer::apply_settings(double now) {
     const bool first = output_check_ == ~0ull;
     s_ = std::move(w);
     if (first) redraw_ = true;
+    if (!first && old.chroma != s_.chroma) {
+        rerun_ = true;
+        forget_all();
+    }
     // A new overlay frame: drawn with the next frame of the video (run()).
     if (s_.overlay_generation != old.overlay_generation) overlay_dirty_ = true;
     // RTX Video HDR switched counts as SDR <-> HDR: the stages after it see the other encoding.
@@ -259,6 +263,7 @@ void Renderer::apply_settings(double now) {
         log(L"native: RTX Video HDR {}", island.rtx_hdr ? L"on again (Windows HDR is on)" : L"skipped: Windows HDR is off");
     }
     if (first || !(s_.island == old.island)) {
+        scaler_.forget();
         island_.configure(island);
         rerun_ = true;
         if (!first && !(s_.island.mode == old.island.mode && s_.island.target_lines == old.island.target_lines &&
@@ -281,6 +286,7 @@ void Renderer::apply_settings(double now) {
     }
     if (first || !(s_.dlss5_tuning == old.dlss5_tuning)) {
         // From the next evaluate; another preset or resolution scale makes the features again.
+        if (s_.enhance_first && s_.dlss5) scaler_.forget();
         dlss5_.set_tuning(s_.dlss5_tuning);
         if (!first) {
             tuning_pending_ = true;
@@ -306,8 +312,9 @@ void Renderer::apply_settings(double now) {
         }
     }
     if (first || !(s_.scaler == old.scaler) || s_.enhance_first != old.enhance_first ||
-        s_.antialiasing != old.antialiasing) {
-        if (s_.antialiasing == AntiAliasing::Off) scaler_.release_fxaa(presenter_);
+        s_.antialiasing != old.antialiasing ||
+        (s_.antialiasing == AntiAliasing::Smaa && s_.smaa_quality != old.smaa_quality)) {
+        scaler_.retire_unused_aa(presenter_, s_.antialiasing);
         scaler_.configure(s_.scaler);
         rerun_ = true;
         forget_all();
@@ -608,7 +615,7 @@ void Renderer::take_times() {
 
 // Converts the newest upload and runs the stages in their order; keeps the result.
 bool Renderer::process(Presenter::Upload &upload) {
-    const FrameDesc source = presenter_.convert({s_.source_hdr, s_.full_range}, upload);
+    const FrameDesc source = presenter_.convert({s_.source_hdr, s_.full_range, s_.chroma}, upload);
     if (!source) return false;
     const bool fresh = upload.taken && upload.is_new_frame;
     const double captured = upload.stamp ? qpc_seconds(upload.stamp) : now_seconds();
@@ -638,13 +645,13 @@ bool Renderer::process(Presenter::Upload &upload) {
     island_way_.clear();
     for (const StageKind kind : stage_order(s_.enhance_first)) {
         if (kind == StageKind::Upscale) {
-            // FXAA runs at input resolution, before either scaler and also at 1:1.
+            // Anti-aliasing runs at input resolution, before either scaler and also at 1:1.
             bool failed = false;
-            if (s_.antialiasing == AntiAliasing::Fxaa) {
+            if (s_.antialiasing != AntiAliasing::Off) {
                 const auto original = f.input.resource;
-                if (scaler_ok_) f.input = scaler_.fxaa(f);
+                if (scaler_ok_) f.input = scaler_.antialias(f, s_.antialiasing, s_.smaa_quality);
                 failed = f.input.resource == original;
-                if (failed && !aa_failed_) log(L"native: FXAA unavailable, showing unfiltered frames");
+                if (failed && !aa_failed_) log(L"native: {} unavailable, showing unfiltered frames", aa_name<wchar_t>(s_.antialiasing));
             }
             aa_failed_ = failed;
             // NVIDIA's scaling first; then the D3D12 scaler: from what it made down to the rectangle

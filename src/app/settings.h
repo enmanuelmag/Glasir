@@ -3,6 +3,7 @@
 // options, later ReShade's) from it.
 #pragma once
 #include "../common/antialiasing.h"
+#include "../common/chroma.h"
 #include <windows.h>
 
 #include <string>
@@ -47,7 +48,9 @@ struct Settings {
     // sharpen: FSR 1's sharpening pass (RCAS) on the picture as mpv shows
     // it, whatever scaled it (glasir_scaling.lua, glasir_rcas.glsl): 0 off,
     // 1 low, 2 medium, 3 high.
+    Chroma chroma = Chroma::Hybrid;
     AntiAliasing antialiasing = AntiAliasing::Off;
+    int smaa_quality = 2;  // Low, Medium, High (default), Ultra
     int sharpen = 0;
     // sharpen_method (native engine only, not in the default file): which
     // sharpener Sharpen runs (src/native/scale.hlsl): rcas (FSR 1's, the

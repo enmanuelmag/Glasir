@@ -128,12 +128,13 @@ bool apply(Settings &s, const std::wstring &section, const std::wstring &key, co
         else if (l == L"anime4k") s.scaling = Settings::Scaling::Anime4k;
         else if (l == L"nvidia") s.scaling = Settings::Scaling::Nvidia;
         else return bad(L"mpv, fsr, vsr, cnn, anime4k or nvidia");
-    } else if (name == L"video.scaling_quality") {
+    } else if (name == L"video.scaling_quality" || name == L"video.smaa_quality") {
+        int &quality = name == L"video.smaa_quality" ? s.smaa_quality : s.scaling_quality;
         const std::wstring l = lower(value);
-        if (l == L"low") s.scaling_quality = 0;
-        else if (l == L"medium") s.scaling_quality = 1;
-        else if (l == L"high") s.scaling_quality = 2;
-        else if (l == L"ultra") s.scaling_quality = 3;
+        if (l == L"low") quality = 0;
+        else if (l == L"medium") quality = 1;
+        else if (l == L"high") quality = 2;
+        else if (l == L"ultra") quality = 3;
         else return bad(L"low, medium, high or ultra");
     } else if (name == L"video.scale_to") {
         std::wstring l = lower(value);
@@ -151,8 +152,15 @@ bool apply(Settings &s, const std::wstring &section, const std::wstring &key, co
         else if (l == L"medium") s.sharpen = 2;
         else if (l == L"high") s.sharpen = 3;
         else return bad(L"off, low, medium or high");
+    } else if (name == L"video.chroma") {
+        const auto mode = lower(value);
+        // Earlier Nightly builds exposed the individual reconstruction filters.
+        if (mode == L"bicubic" || mode == L"edge-adaptive" || mode == L"luma-guided")
+            s.chroma = Chroma::Hybrid;
+        else if (!parse_chroma<wchar_t>(mode, s.chroma))
+            return bad(L"linear or hybrid");
     } else if (name == L"video.antialiasing") {
-        if (!parse_aa<wchar_t>(lower(value), s.antialiasing)) return bad(L"off or fxaa");
+        if (!parse_aa<wchar_t>(lower(value), s.antialiasing)) return bad(L"off, fxaa, smaa, temporal or dlaa");
     } else if (name == L"video.sharpen_method") {
         const std::wstring l = lower(value);
         if (l == L"rcas") s.sharpen_method = Settings::SharpenMethod::Rcas;
@@ -445,8 +453,14 @@ scale_to = screen
 ; scaling = nvidia it sharpens the capture, before NVIDIA's model scales it. The menu (Tab) switches it
 ; while playing.
 sharpen = off
-; Native engine only. Smooth edges before scaling, even at 1:1. off or fxaa.
+; Native engine only. Reconstruct the capture's colour before RGB conversion.
+; hybrid (enhanced, default) or linear (off).
+chroma = hybrid
+; Native engine only. Smooth edges before scaling, even at 1:1.
+; off, fxaa, smaa (SMAA 1x), temporal or dlaa (experimental, NVIDIA RTX, SDR).
 antialiasing = off
+; SMAA 1x only. low, medium, high or ultra.
+smaa_quality = high
 ; NVIDIA GPUs: NVIDIA Reflex's low latency mode for the picture. off, on, or
 ; boost (on, and the GPU is kept at full clock speed: more power, more heat).
 ; With frame generation on a GPU that has time to spare, frames reach the
@@ -620,11 +634,7 @@ bool read_settings(const std::wstring &path, Settings &s, std::wstring &error, b
                 value.resize(i);
                 break;
             }
-        const auto key = lower(trim(line.substr(0, eq)));
-        value = trim(value);
-        // Older experimental builds could save an unsupported mode. Open those files with AA off.
-        if (section == L"video" && key == L"antialiasing" && lower(value) == L"smaa") value = L"off";
-        if (!apply(s, section, key, value, error, quiet)) return false;
+        if (!apply(s, section, lower(trim(line.substr(0, eq))), trim(value), error, quiet)) return false;
     }
     return true;
 }

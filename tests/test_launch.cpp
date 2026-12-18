@@ -551,13 +551,37 @@ int main() {
         expect(load_settings(path, again, error) && again.volume == 35 && again.audio_delay_ms == 120 &&
                    again.boost == 100,
                "settings: the saved values load back");
+        expect(again.chroma == Chroma::Hybrid, "settings: enhanced chroma by default");
+        for (auto mode : {Chroma::Linear, Chroma::Hybrid}) {
+            Chroma ipc = Chroma::Linear;
+            expect(parse_chroma<char>(chroma_name<char>(mode), ipc) && ipc == mode &&
+                       save_settings(path, {{L"video", L"chroma", std::wstring(chroma_name<wchar_t>(mode))}}) &&
+                       load_settings(path, again, error) && again.chroma == mode && again.volume == 35,
+                   "settings: chroma round-trips independently of audio and AA");
+        }
+        expect(!apply_override(again, L"video.chroma=invalid", error) && again.chroma == Chroma::Hybrid &&
+                   apply_override(again, L"video.chroma=Luma-Guided", error) && again.chroma == Chroma::Hybrid,
+               "settings: reject invalid chroma without changing selection and migrate legacy filters");
         expect(again.antialiasing == AntiAliasing::Off &&
                    save_settings(path, {{L"video", L"antialiasing", L"fxaa"}}) &&
                    load_settings(path, again, error) && again.antialiasing == AntiAliasing::Fxaa && again.volume == 35,
                "settings: FXAA survives reload without changing audio");
         expect(save_settings(path, {{L"video", L"antialiasing", L"smaa"}}) &&
-                   load_settings(path, again, error) && again.antialiasing == AntiAliasing::Off,
-               "settings: an older experimental mode loads as off");
+                   load_settings(path, again, error) && again.antialiasing == AntiAliasing::Smaa && again.volume == 35,
+               "settings: SMAA survives reload without changing audio");
+        expect(again.smaa_quality == 2, "settings: SMAA defaults to High");
+        for (int q = 0; q < 4; ++q) {
+            expect(save_settings(path, {{L"video", L"smaa_quality", scaling_quality_name(q)}}) &&
+                       load_settings(path, again, error) && again.smaa_quality == q &&
+                       again.antialiasing == AntiAliasing::Smaa && again.scaling_quality == 1,
+                   "settings: SMAA quality round-trips independently of scaling quality");
+        }
+        expect(!apply_override(again, L"video.smaa_quality=invalid", error) && again.smaa_quality == 3,
+               "settings: invalid SMAA quality leaves Ultra selected");
+        expect(save_settings(path, {{L"video", L"antialiasing", L"temporal"}}) &&
+                   load_settings(path, again, error) && again.antialiasing == AntiAliasing::Temporal &&
+                   again.smaa_quality == 3 && aa_name<char>(again.antialiasing) == "temporal",
+               "settings: temporal AA persists independently of SMAA quality");
         expect(again.sharpen_method == Settings::SharpenMethod::Rcas &&
                    save_settings(path, {{L"video", L"sharpen_method", L"adaptive"}}),
                "settings: video.sharpen_method saved");
@@ -717,9 +741,15 @@ int main() {
         expect(s.antialiasing == AntiAliasing::Off && apply_override(s, L"video.antialiasing=FXAA", error) &&
                    s.antialiasing == AntiAliasing::Fxaa &&
                    !apply_override(s, L"video.antialiasing=unknown", error) && s.antialiasing == AntiAliasing::Fxaa &&
-                   aa_name<wchar_t>(s.antialiasing) == L"fxaa" && apply_override(s, L"video.antialiasing=off", error) &&
+                   aa_name<wchar_t>(s.antialiasing) == L"fxaa" && apply_override(s, L"video.antialiasing=SMAA", error) &&
+                   s.antialiasing == AntiAliasing::Smaa && aa_name<char>(s.antialiasing) == "smaa" &&
+                   apply_override(s, L"video.antialiasing=Temporal", error) &&
+                   s.antialiasing == AntiAliasing::Temporal && aa_name<wchar_t>(s.antialiasing) == L"temporal" &&
+                   apply_override(s, L"video.antialiasing=DLAA", error) &&
+                   s.antialiasing == AntiAliasing::Dlaa && aa_name<char>(s.antialiasing) == "dlaa" &&
+                   apply_override(s, L"video.antialiasing=off", error) &&
                    s.antialiasing == AntiAliasing::Off,
-               "video.antialiasing: default off, FXAA, invalid leaves selection unchanged, off");
+               "video.antialiasing: default off, FXAA, invalid leaves selection unchanged, SMAA, Temporal, DLAA, off");
         expect(s.sharpen == 0 && std::wstring(sharpen_name(s.sharpen)) == L"off" &&
                    apply_override(s, L"video.sharpen=Medium", error) && s.sharpen == 2 &&
                    std::wstring(sharpen_name(s.sharpen)) == L"medium" && apply_override(s, L"video.sharpen=high", error) &&

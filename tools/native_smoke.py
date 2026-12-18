@@ -39,7 +39,8 @@ scaling   Lanczos, FSR 1, Sharpen (RCAS) and Supersample (scale_to), switched
           while playing, on a still 640x360 pattern in a 1280x720 window, SDR
           and P010 HDR10: valid pictures, Lanczos as PIL's, each as sharp as
           it should be against bilinear
-aa        FXAA at 1:1 and scaled, SDR and HDR, then back to Off
+temporal  Video AA on flickering detail, stationary edges and switching back to Off
+aa        FXAA and all four SMAA 1x presets at 1:1 and scaled, SDR and HDR, then back to Off
 sharpen   the five sharpeners (video.sharpen_method: rcas, nis, adaptive,
           luma, finesharp; script-message glasir-sharpen-method) at Low,
           Medium and High on a still textured picture that Lanczos scales
@@ -700,12 +701,50 @@ def check_scaling(_):
 SHARPENERS = ('rcas', 'nis', 'adaptive', 'luma', 'finesharp')
 
 
+def check_temporal(_):
+    # Adjacent pixels trade a small luma difference on every frame. Their
+    # half-resolution block stays put. The bottom half is a static control.
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = os.path.join(tmp, 'shimmer.nv12')
+        frame = np.full((1080, 1280), 128, dtype=np.uint8)
+        y = frame[:720]
+        y[:, ::2], y[:, 1::2] = 111, 129
+        with open(raw, 'wb') as f:
+            f.write(frame.tobytes())
+            y[:360, ::2], y[:360, 1::2] = 129, 111
+            f.write(frame.tobytes())
+        r = Run(fps=30, sets=['video.mode=sdr', 'framegen.enabled=0', 'frames.dedup=0'],
+                inputs=['-stream_loop', '-1', '-f', 'rawvideo', '-pixel_format', 'nv12',
+                        '-video_size', '1280x720', '-framerate', '30', '-i', raw],
+                env={'GLASIR_D3D12_DEBUG': '1'})
+        try:
+            r.ipc('set_property', 'geometry', '1280x720')
+            samples = []
+            for mode in ('off', 'temporal', 'off'):
+                r.ipc('script-message', 'glasir-antialiasing', mode)
+                if not wait_for(r, 'antialiasing', mode):
+                    return False
+                time.sleep(1.2)
+                shot = take_screenshot(r)
+                if shot is None or shot.shape[:2] != (720, 1280):
+                    return False
+                # Phase independent. A bypass would leave both contrasts equal.
+                samples.append((float(shot[40:320, 40:-40, 0].std()), float(shot[400:680, 40:-40, 0].std())))
+            errors = r.ipc.user('d3d12-errors')
+        finally:
+            code = r.finish()
+        base, filtered, back = samples
+        print(f'  temporal AA contrast (alternating, stationary): {samples}, D3D12 errors {errors}, exit {code}')
+        return (base[0] > 5 and filtered[0] < 0.8 * base[0] and abs(filtered[1] - base[1]) < 0.5 and
+                abs(back[0] - base[0]) < 0.5 and errors == 0 and clean_exit(code))
+
+
 def check_aa(_):
     ok = True
     for kind in ('sdr', 'hdr'):
         for size in ('1280x720', '640x360'):
             r = Run('nv12' if kind == 'sdr' else 'p010', size=size,
-                    sets=['video.mode=' + kind, 'framegen.enabled=0'],
+                    sets=['video.mode=' + kind, 'framegen.enabled=0', 'video.smaa_quality=high'],
                     source=f'testsrc2=size={size}:rate=30,loop=loop=-1:size=1:start=0',
                     vf='scale=out_color_matrix=bt709:out_range=tv' if kind == 'sdr' else HDR10_MASTER,
                     env={'GLASIR_D3D12_DEBUG': '1'})
@@ -714,17 +753,27 @@ def check_aa(_):
             time.sleep(1.5)
             base = take_screenshot(r)
             good = base is not None and base.shape[:2] == (720, 1280) and r.ipc.user('antialiasing') == 'off'
-            for mode in ('fxaa', 'off'):
-                r.ipc('script-message', 'glasir-antialiasing', mode)
-                changed = wait_for(r, 'antialiasing', mode)
+            shots = {}
+            for mode in ('fxaa', 'smaa', 'low', 'medium', 'ultra', 'high', 'off'):
+                preset = mode in ('low', 'medium', 'ultra', 'high')
+                key = 'smaa-quality' if preset else 'antialiasing'
+                r.ipc('script-message', 'glasir-' + key, mode)
+                changed = wait_for(r, key, mode)
+                if preset:
+                    changed = changed and r.ipc.user('antialiasing') == 'smaa'
                 time.sleep(0.6)
                 shot = take_screenshot(r)
                 if not changed or shot is None or base is None or shot.shape != base.shape:
                     good = False
                     continue
+                shots[mode] = shot
                 delta = float(np.abs(shot - base).mean())
                 print(f'  {kind} {size} {mode}: mean absolute change {delta:.4f}')
                 good = good and (delta < 0.05 if mode == 'off' else 0.001 < delta < 15)
+            # Switching back to High must restore the first SMAA output.
+            good = good and np.array_equal(shots['smaa'], shots['high'])
+            for left, right in [('fxaa', 'high'), ('low', 'medium'), ('medium', 'high'), ('high', 'ultra')]:
+                good = good and not np.array_equal(shots[left], shots[right])
             errors = r.ipc.user('d3d12-errors')
             code = r.finish()
             good = good and errors == 0 and clean_exit(code)
@@ -2216,7 +2265,7 @@ def check_bug_report(_):
 
 CHECKS = {'play': check_play, 'hdr': check_hdr, 'switch': check_switch, 'colours': check_colours,
           'overlay': check_overlay, 'seam': check_seam, 'order': check_order, 'scaling': check_scaling,
-          'sharpen': check_sharpen, 'aa': check_aa,
+          'sharpen': check_sharpen, 'aa': check_aa, 'temporal': check_temporal,
           'framegen': check_framegen, 'fg_overlay': check_fg_overlay, 'heap': check_heap, 'dlss5': check_dlss5,
           'dlss5_tune': check_dlss5_tune, 'dlss5_scale': check_dlss5_scale, 'dlss5_look': check_dlss5_look,
           'dlss5_dark': check_dlss5_dark, 'dlss5_stable': check_dlss5_stable, 'menu_look': check_menu_look, 'reflex': check_reflex,

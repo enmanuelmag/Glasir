@@ -44,6 +44,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/chroma.h"
 #include "capture.h"
 #include "seams.h"
 
@@ -126,6 +127,7 @@ public:
     struct Convert {
         bool source_hdr = false;  // HDR10 frames (else SDR)
         bool full_range = false;  // SDR full range
+        Chroma chroma = Chroma::Hybrid;
     };
     struct Upload {
         bool taken = false;         // a frame from the upload ring was taken

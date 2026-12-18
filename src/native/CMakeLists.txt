@@ -10,11 +10,31 @@ set(_headers)
 # file|profile|entry|variable|header: the picture's conversion and present
 # passes, the scaler's (Lanczos, FSR 1's EASU and RCAS, the other sharpeners), and the overlay's
 # composite pass as the classic menu has it (src/overlay/composite.hlsl).
+# SMAA presets affect only the first two passes. All presets share PSBlend.
+set(_smaa_shaders)
+foreach(_level IN ITEMS low medium high ultra)
+    string(TOUPPER "${_level}" _preset)
+    foreach(_pass IN ITEMS Edges Weights)
+        string(TOLOWER "${_pass}" _name)
+        set(_stem "native_${_name}_${_level}_ps")
+        list(APPEND _smaa_shaders "smaa.hlsl|ps_5_0|PS${_pass}|g_${_stem}|${_stem}.h|SMAA_PRESET_${_preset}")
+    endforeach()
+endforeach()
 foreach(_item IN ITEMS
         "present.hlsl|vs_5_0|VSMain|g_native_present_vs|native_present_vs.h"
         "present.hlsl|ps_5_0|PSConvert|g_native_convert_ps|native_convert_ps.h"
         "present.hlsl|ps_5_0|PSPresent|g_native_present_ps|native_present_ps.h"
         "antialiasing.hlsl|ps_5_0|PSFxaa|g_native_fxaa_ps|native_fxaa_ps.h"
+        ${_smaa_shaders}
+        "temporal_aa.hlsl|ps_5_0|PSTemporalLuma|g_temporal_luma_ps|temporal_luma_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSTemporalCut|g_temporal_cut_ps|temporal_cut_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSTemporalMotion|g_temporal_motion_ps|temporal_motion_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSDlaaVectors|g_dlaa_vectors_ps|dlaa_vectors_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSDlaaDepth|g_dlaa_depth_ps|dlaa_depth_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSDlaaColor|g_dlaa_color_ps|dlaa_color_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSDlaaResolve|g_dlaa_resolve_ps|dlaa_resolve_ps.h"
+        "temporal_aa.hlsl|ps_5_0|PSTemporalResolve|g_temporal_resolve_ps|temporal_resolve_ps.h"
+        "smaa.hlsl|ps_5_0|PSBlend|g_native_blend_ps|native_blend_ps.h"
         "scale.hlsl|vs_5_0|VSMain|g_native_scale_vs|native_scale_vs.h"
         "scale.hlsl|ps_5_0|PSLanczos|g_native_lanczos_ps|native_lanczos_ps.h"
         "scale.hlsl|ps_5_0|PSEasu|g_native_easu_ps|native_easu_ps.h"
@@ -43,12 +63,19 @@ foreach(_item IN ITEMS
     list(GET _s 4 _header)
     get_filename_component(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_file}" ABSOLUTE)
     set(_includes)
+    set(_defines)
     if(_file STREQUAL "antialiasing.hlsl")
         list(APPEND _includes "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/fxaa/FXAA3_11.h")
+    elseif(_file STREQUAL "smaa.hlsl")
+        list(APPEND _includes "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/smaa/SMAA.hlsl")
+        if(NOT _entry STREQUAL "PSBlend")
+            list(GET _s 5 _define)
+            set(_defines /D${_define}=1)
+        endif()
     endif()
     add_custom_command(
         OUTPUT "${_shader_dir}/${_header}"
-        COMMAND "${GLASIR_FXC}" /nologo /T ${_profile} /E ${_entry} /O3 /Vn ${_variable}
+        COMMAND "${GLASIR_FXC}" /nologo /T ${_profile} /E ${_entry} /O3 ${_defines} /Vn ${_variable}
                 /Fh "${_shader_dir}/${_header}" "${_source}"
         DEPENDS "${_source}" ${_includes}
         COMMENT "fxc ${_file} ${_entry}"
@@ -59,6 +86,7 @@ add_custom_target(glasir_native_shaders DEPENDS ${_headers})
 
 add_library(glasir_native STATIC
     d3d11_island.cpp
+    dlaa.cpp
     dlss5_stage.cpp
     engine.cpp
     fg_interp_stage.cpp
@@ -82,7 +110,7 @@ target_link_libraries(glasir_native
     PRIVATE glasir_common glasir_audio_engine glasir_imgui_dx12
             # src/framegen/fg_interp.h (MPL-2.0) and its shaders, used as they are.
             glasir_framegen_interp
-            d3d12 dxgi d3d11 avrt ole32 windowscodecs user32)
+            advapi32 d3d12 dxgi d3d11 avrt ole32 windowscodecs user32)
 
 # The NGX relay (ngx_relay.cpp says why its file must be named nvngx.dll):
 # engine\ngxhost\nvngx.dll, in a folder of its own (NGX's loader looks for

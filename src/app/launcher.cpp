@@ -33,6 +33,7 @@
 #include "settings.h"
 #include "ui_style.h"
 #include "ui_widgets.h"
+#include "chroma_ui.h"
 #include "update.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -128,7 +129,9 @@ struct Choice {
     int scaling_quality = 1;  // scaling = nvidia: its model, 0 low .. 3 ultra
     int scale_to = 0;         // the height the scaler makes the picture; 0: its place on the screen
     int sharpen = 0;          // the sharpening pass on the picture as shown: 0 off, 1 low, 2 medium, 3 high
+    Chroma chroma = Chroma::Hybrid;
     AntiAliasing antialiasing = AntiAliasing::Off;
+    int smaa_quality = 2;  // Low, Medium, High (default), Ultra
     int sharpen_method = 0;   // which sharpener (native engine): 0 RCAS, 1 NIS, 2 Adaptive, 3 Luma Bilateral, 4 FineSharp
     int supersample_lines = 0;  // the size Supersample last had in this window (not saved): for switching it on again
     int low_latency = 0;      // NVIDIA Reflex's low latency mode: 0 off, 1 on, 2 on with boost
@@ -538,11 +541,22 @@ bool scaling_rows(Choice &c, const Found *f, bool sr_installed) {
         }
     }
     if (c.native) {
+        if (auto chroma = ui::chroma_toggle(c.chroma)) c.chroma = *chroma;
         const int aa = ui::choice(
-            "Anti-Aliasing", {"Off", "FXAA"}, int(c.antialiasing), column(),
+            "Anti-Aliasing", {"Off", "FXAA", "SMAA 1x", "Temporal AA", "NVIDIA DLAA"}, int(c.antialiasing), column(),
             "Smooths jagged edges before scaling, even at 1:1. May soften game text.",
-            {"Leave edges unchanged.", "FXAA 3.11 Quality at capture resolution."});
+            {"Leave edges unchanged.", "FXAA 3.11 Quality at capture resolution.", "SMAA 1x traces edges in three passes.",
+             "Estimates motion from captured frames to reduce shimmer. May leave trails on moving edges.",
+             "RTX and the DLSS runtime, SDR only. Estimated motion and flat depth can cause trails."});
         if (aa >= 0) c.antialiasing = AntiAliasing(aa);
+        if (c.antialiasing == AntiAliasing::Smaa) {
+            const int preset = ui::choice(
+                "SMAA Quality", {"Low", "Medium", "High", "Ultra"}, c.smaa_quality, column(),
+                "Higher presets search farther along edges and can take more GPU time.",
+                {"Short edge searches.", "Longer searches and more sensitive edge detection.",
+                 "Also handles diagonals and corners. The default.", "Longest searches, including faint edges."});
+            if (preset >= 0) c.smaa_quality = preset;
+        }
     }
     ui::divider();
     // Supersample (glasir.ini video.scale_to): the scaling makes a size of its
@@ -1593,8 +1607,12 @@ void save(const std::wstring &path, const Choice &c, const Choice &o, bool nr_gp
         v.push_back({L"video", L"scaling_quality", scaling_quality_name(c.scaling_quality)});
     if (c.scale_to != o.scale_to) v.push_back({L"video", L"scale_to", scale_to_name(c.scale_to)});
     if (c.sharpen != o.sharpen) v.push_back({L"video", L"sharpen", sharpen_name(c.sharpen)});
+    if (c.chroma != o.chroma)
+        v.push_back({L"video", L"chroma", std::wstring(chroma_name<wchar_t>(c.chroma))});
     if (c.antialiasing != o.antialiasing)
         v.push_back({L"video", L"antialiasing", std::wstring(aa_name<wchar_t>(c.antialiasing))});
+    if (c.smaa_quality != o.smaa_quality)
+        v.push_back({L"video", L"smaa_quality", scaling_quality_name(c.smaa_quality)});
     if (c.sharpen_method != o.sharpen_method)
         v.push_back({L"video", L"sharpen_method", sharpen_method_name(Settings::SharpenMethod(c.sharpen_method))});
     if (c.low_latency != o.low_latency) v.push_back({L"video", L"low_latency", low_latency_name(c.low_latency)});
@@ -1654,7 +1672,9 @@ Choice from(const Settings &s) {
     c.scaling_quality = s.scaling_quality;
     c.scale_to = s.scale_to;
     c.sharpen = s.sharpen;
+    c.chroma = s.chroma;
     c.antialiasing = s.antialiasing;
+    c.smaa_quality = s.smaa_quality;
     c.sharpen_method = int(s.sharpen_method);
     c.low_latency = s.low_latency;
     return c;

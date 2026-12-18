@@ -142,7 +142,10 @@ private:
 struct Status {
     UINT64 new_frames = 0, presented = 0, dropped = 0, generated = 0, keepalives = 0, stage_runs = 0;
     double shown_fps = 0, refresh_hz = 0;
+    std::string chroma = "hybrid";
     std::string antialiasing = "off";
+    bool aa_failed = false;
+    std::string smaa_quality = "high";
     std::string upscaler, scaling_way, sharpen = "off", sharpen_method = "rcas", order, framegen = "off", framegen_why;
     std::string dlss5 = "off", dlss5_why, dlss5_way;
     UINT dlss5_w = 0, dlss5_h = 0;
@@ -229,7 +232,9 @@ private:
     void set_multiplier(int m);
     void set_scaling(Scaling s);
     void set_sharpen(int s);
+    void set_chroma(Chroma mode);
     void set_antialiasing(AntiAliasing mode);
+    void set_smaa_quality(int q);
     void set_sharpen_method(int m);
     void set_scale_to(int lines);
     void set_enhance_first(bool on);
@@ -259,7 +264,9 @@ private:
 
     // The picture's stages, as the menu and the keys leave them.
     Scaling scaling_ = Scaling::Mpv;
+    Chroma chroma_ = Chroma::Hybrid;
     AntiAliasing antialiasing_ = AntiAliasing::Off;
+    int smaa_quality_ = 2;
     int sharpen_ = 0, sharpen_method_ = 0, scale_to_ = 0, multiplier_ = 2;
     bool enhance_first_ = false, framegen_ = true, dlss5_ = false;
     // DLSS 5's settings ([dlss5]): the choices and switches are kept in
@@ -688,7 +695,9 @@ RenderSettings Engine::render_settings() const {
     s.scaler.mode = scaling_ == Scaling::Mpv ? ScaleMode::Lanczos : ScaleMode::Fsr;  // FSR 1: also where NVIDIA's cannot
     s.scaler.target_lines = scale_to_;
     s.scaler.sharpen = sharpen_;
+    s.chroma = chroma_;
     s.antialiasing = antialiasing_;
+    s.smaa_quality = smaa_quality_;
     s.scaler.sharpen_method = SharpenMethod(sharpen_method_);
     s.island.mode = scaling_ == Scaling::Vsr ? IslandMode::Vsr : scaling_ == Scaling::Nvidia ? IslandMode::Sr : IslandMode::None;
     s.island.sr_level = scaling_quality_;
@@ -828,9 +837,21 @@ void Engine::set_sharpen(int s) {
     push_settings();
 }
 
+void Engine::set_chroma(Chroma mode) {
+    chroma_ = mode;
+    save("video", "chroma", std::string(chroma_name<char>(mode)));
+    push_settings();
+}
+
 void Engine::set_antialiasing(AntiAliasing mode) {
     antialiasing_ = mode;
     save("video", "antialiasing", std::string(aa_name<char>(mode)));
+    push_settings();
+}
+
+void Engine::set_smaa_quality(int q) {
+    smaa_quality_ = std::clamp(q, 0, 3);
+    save("video", "smaa_quality", scaling_quality_word(smaa_quality_));
     push_settings();
 }
 
@@ -1102,9 +1123,15 @@ void Engine::command(const std::vector<std::string> &w) {
             if (q >= 0) set_nvidia_quality(q);
         } else if (m == "glasir-sharpen") {
             set_sharpen(std::atoi(a.c_str()));  // 0 off .. 3 high, as glasir_scaling.lua takes it
+        } else if (m == "glasir-chroma") {
+            Chroma mode;
+            if (parse_chroma<char>(a, mode)) set_chroma(mode);
         } else if (m == "glasir-antialiasing") {
             AntiAliasing mode;
             if (parse_aa<char>(a, mode)) set_antialiasing(mode);
+        } else if (m == "glasir-smaa-quality") {
+            const int q = scaling_quality_from(a);
+            if (q >= 0) set_smaa_quality(q);
         } else if (m == "glasir-sharpen-method") {
             // As glasir.ini's video.sharpen_method: rcas, nis, adaptive, luma, finesharp (or 0-4).
             const int sm = sharpen_method_from(a);
@@ -1242,7 +1269,10 @@ std::optional<std::string> Engine::property(const std::string &name) {
     if (key == "upscaler") return str(s.upscaler);
     if (key == "scaling-way") return str(s.scaling_way);
     if (key == "sharpen") return str(s.sharpen);
+    if (key == "antialiasing-failed") return flag(s.aa_failed);
+    if (key == "chroma") return str(s.chroma);
     if (key == "antialiasing") return str(s.antialiasing);
+    if (key == "smaa-quality") return str(s.smaa_quality);
     if (key == "sharpen-method") return str(s.sharpen_method);
     if (key == "scale-to") return num(s.scale_to);
     if (key == "scaling") return str(s.scaling);
@@ -1332,7 +1362,10 @@ void Engine::publish() {
     s.upscaler = rs_.upscaler;
     s.scaling_way = rs_.scaling_way;
     s.sharpen = kSharpen[std::clamp(sharpen_, 0, 3)];
+    s.aa_failed = rs_.aa_failed;
+    s.chroma = chroma_name<char>(chroma_);
     s.antialiasing = aa_name<char>(antialiasing_);
+    s.smaa_quality = scaling_quality_word(smaa_quality_);
     s.sharpen_method = sharpen_method_word(sharpen_method_);
     s.scale_to = scale_to_;
     s.scaling = scaling_word(int(scaling_));
@@ -1476,7 +1509,9 @@ MenuModel Engine::model() const {
     m.reflex = rs_.reflex;
     m.low_latency = low_latency_;
     m.sharpen = sharpen_;
+    m.chroma = chroma_;
     m.antialiasing = antialiasing_;
+    m.smaa_quality = smaa_quality_;
     m.aa_failed = rs_.aa_failed;
     m.sharpen_method = sharpen_method_;
     m.scale_to = scale_to_;
@@ -1602,7 +1637,9 @@ void Engine::apply(const MenuChanges &changes) {
     if (changes.framegen_nvidia) set_framegen_nvidia(*changes.framegen_nvidia);
     if (changes.nvidia_quality) set_nvidia_quality(*changes.nvidia_quality);
     if (changes.sharpen) set_sharpen(*changes.sharpen);
+    if (changes.chroma) set_chroma(*changes.chroma);
     if (changes.antialiasing) set_antialiasing(*changes.antialiasing);
+    if (changes.smaa_quality) set_smaa_quality(*changes.smaa_quality);
     if (changes.sharpen_method) set_sharpen_method(*changes.sharpen_method);
     if (changes.scale_to) set_scale_to(*changes.scale_to);
     if (changes.enhance_first) set_enhance_first(*changes.enhance_first);
@@ -1719,7 +1756,9 @@ int Engine::run(std::wstring &error) {
     hud_ = c_.hud;
     scaling_ = c_.scaling;
     sharpen_ = std::clamp(c_.sharpen, 0, 3);
+    chroma_ = c_.chroma;
     antialiasing_ = c_.antialiasing;
+    smaa_quality_ = std::clamp(c_.smaa_quality, 0, 3);
     sharpen_method_ = std::clamp(c_.sharpen_method, 0, 4);
     scale_to_ = std::max(0, c_.scale_to);
     enhance_first_ = c_.enhance_first;
