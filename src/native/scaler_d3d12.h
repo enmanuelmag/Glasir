@@ -128,6 +128,8 @@ public:
     void forget() override { temporal_valid_ = false; }
     FrameDesc antialias(const StageFrame &f, AntiAliasing mode);
     void retire_unused_aa(Gpu &gpu, AntiAliasing mode);
+    void on_sdk_start(std::function<void()> f) { dlaa_.on_sdk_start(std::move(f)); }
+    void release_scaling();
     void release() override;
     // The end: the pipelines, heaps and the device go too (init() makes them again).
     void shutdown() override;

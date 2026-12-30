@@ -113,18 +113,28 @@ bool D3D12Scaler::init(ID3D12Device *device, std::string &why) {
     return true;
 }
 
+// The renderer drains the GPU first. A window resize can reuse DLAA's
+// capture-sized targets and cached result, including on a still picture.
+void D3D12Scaler::release_scaling() {
+    for (Target *t : {&mid_, &easu_, &lanczos_, &sharp_, &sharp_mid_}) {
+        t->tex.Reset();
+        t->w = t->h = 0;
+    }
+    retired_.clear();
+    way_.clear();
+}
+
 void D3D12Scaler::release() {
+    release_scaling();
     dlaa_.release();
     forget();
     last_temporal_ = {};
-    for (Target *t : {&mid_, &easu_, &lanczos_, &sharp_, &sharp_mid_, &aa_, &edges_, &weights_,
+    for (Target *t : {&aa_, &edges_, &weights_,
                       &luma_history_[0], &luma_history_[1], &proposals_, &motion_, &cut_,
                       &dl_color_, &dl_depth_, &dl_vectors_}) {
         t->tex.Reset();
         t->w = t->h = 0;
     }
-    retired_.clear();  // the renderer waits for the GPU before a release
-    way_.clear();
 }
 
 void D3D12Scaler::shutdown() {
@@ -279,7 +289,7 @@ bool D3D12Scaler::lookup(Gpu &gpu, ComPtr<ID3D12Resource> &tex, UINT w, UINT h, 
 void D3D12Scaler::retire_unused_aa(Gpu &gpu, AntiAliasing mode) {
     if (mode != AntiAliasing::Dlaa) {
         if (dlaa_.allocated()) gpu.flush();
-        dlaa_.release();
+        dlaa_.release_feature();
         forget();
         last_temporal_ = {};
         for (Target *t : {&luma_history_[0], &luma_history_[1], &proposals_, &motion_, &cut_,
@@ -298,10 +308,11 @@ FrameDesc D3D12Scaler::dlaa(const StageFrame &f) {
     Gpu &gpu = *f.gpu;
     const UINT w = in.width, h = in.height;
     const UINT lw = (w + 1) / 2, lh = (h + 1) / 2, bw = (w + 7) / 8, bh = (h + 7) / 8;
-    if (!f.follows || last_temporal_.width != w || last_temporal_.height != h ||
+    if (last_temporal_.width != w || last_temporal_.height != h ||
         last_temporal_.encoding != in.encoding) forget();
     // A keepalive must not advance NGX history.
     if (!f.is_new_frame && temporal_valid_) return last_temporal_;
+    if (!f.enhancer_follows) forget();
     auto ready = [&](ComPtr<ID3D12PipelineState> &pso, const auto &shader, DXGI_FORMAT format) {
         std::string why;
         return pso || d3d12::fullscreen_pso(device_.Get(), rs_.Get(), g_native_scale_vs, sizeof(g_native_scale_vs),

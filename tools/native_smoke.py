@@ -40,7 +40,7 @@ scaling   Lanczos, FSR 1, Sharpen (RCAS) and Supersample (scale_to), switched
           while playing, on a still 640x360 pattern in a 1280x720 window, SDR
           and P010 HDR10: valid pictures, Lanczos as PIL's, each as sharp as
           it should be against bilinear
-dlaa      DLAA mode switching and optional runtime fallback on still SDR and HDR10 frames
+dlaa      DLAA switching, fallback and moving edges in SDR and HDR10
 aa        FXAA and SMAA at 1:1 and scaled, SDR and HDR, then back to Off
 sharpen   the five sharpeners (video.sharpen_method: rcas, nis, adaptive,
           luma, finesharp; script-message glasir-sharpen-method) at Low,
@@ -893,7 +893,59 @@ def check_dlaa_mode(kind):
                                 for line in log_lines())
     print(f'  {kind} DLAA unavailable {shots[1][1]}, restored Off {np.array_equal(base, shots[-1][0])}, '
           f'D3D12 errors {errors}, exit {code}')
-    return good and shots[1][1] == shots[3][1] and errors == 0 and clean_exit(code)
+    if not (good and shots[1][1] == shots[3][1] and errors == 0 and clean_exit(code)):
+        return False
+    return shots[1][1] or check_dlaa_motion(kind)
+
+
+def check_dlaa_motion(kind):
+    # The first frame bypasses the resolve. Move a shallow diagonal by whole
+    # rows and align the screenshots before comparing, so translation alone
+    # cannot pass the test. The outer bands should remain exactly flat.
+    size = '1280x720'
+    hdr = kind == 'hdr'
+    pattern = ("nullsrc=size=1280x720:rate=30,geq=lum='if(gt(Y,H/4+X*H/(2*W)+mod(N,24)),220,24)':"
+               "cb=128:cr=128")
+    r = Run('p010' if hdr else 'nv12', size=size, fps=30, source=pattern,
+            sets=['video.mode=' + kind, 'framegen.enabled=0', 'frames.dedup=0'],
+            vf=HDR10_MASTER if hdr else 'scale=out_color_matrix=bt709:out_range=tv',
+            env={'GLASIR_D3D12_DEBUG': '1'})
+    try:
+        time.sleep(1.5)
+        r.ipc('set_property', 'geometry', size)
+        time.sleep(1.5)
+        base = take_screenshot(r)
+        r.ipc('script-message', 'glasir-antialiasing', 'dlaa')
+        if not wait_for(r, 'antialiasing', 'dlaa'):
+            return False
+        # Wait for NGX startup, then for later frames to exercise the resolve.
+        deadline = time.monotonic() + 10
+        while not any('NVIDIA DLAA evaluated' in line for line in log_lines()):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        time.sleep(0.5)
+        failed = r.ipc.user('antialiasing-failed')
+        shot = take_screenshot(r)
+        errors = r.ipc.user('d3d12-errors')
+    finally:
+        code = r.finish()
+    if base is None or shot is None or base.shape != (720, 1280, 3) or shot.shape != base.shape:
+        return False
+
+    # Estimate the vertical offset from the area above the diagonal.
+    def offset(img):
+        mid = (img[0, 0, 0] + img[-1, 0, 0]) / 2
+        return round(np.mean(np.sum(img[:, :, 0] < mid, axis=0)))
+
+    shift = offset(shot) - offset(base)
+    edge = np.abs(np.roll(shot, -shift, axis=0) - base)[144:-144]
+    flat = max(np.abs(shot[:144] - base[:144]).max(), np.abs(shot[-144:] - base[-144:]).max())
+    changed = np.count_nonzero(edge > 1)
+    print(f'  {kind} moving diagonal: offset {shift}, changed channels {changed}, flat max {flat}, '
+          f'D3D12 errors {errors}, exit {code}')
+    return (failed is False and abs(shift) <= 23 and changed > 0 and flat == 0 and
+            errors == 0 and clean_exit(code))
 
 
 def check_aa(_):

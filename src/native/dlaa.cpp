@@ -94,6 +94,7 @@ bool Dlaa::start(ID3D12Device *device) {
     static const wchar_t *const path = engine.c_str();
     static const CommonInfo info{{&path, 1}, nullptr, {}};
     // The driver export takes the version before the search information.
+    if (on_sdk_start_) on_sdk_start_();
     auto r = call_ngx(driver.init, kProject, 0, "1.0", data.c_str(), device, ngx::kVersionApi, &info);
     if (r != ngx::kSuccess) return fail(L"initialization", r);
     initialized_ = true;
@@ -105,27 +106,31 @@ bool Dlaa::start(ID3D12Device *device) {
     r = caps->Get("SuperSampling.Available", &supported);
     call_ngx(driver.destroy, caps);
     if (r != ngx::kSuccess || !supported) return fail(L"Super Sampling support", r);
-    r = call_ngx(driver.allocate, &params_);
-    if (r != ngx::kSuccess || !params_) return fail(L"parameters", r);
     return true;
 }
 
 bool Dlaa::prepare(Gpu &gpu, UINT w, UINT h, Encoding encoding) {
-    // NGX fixes the colour space at feature creation. Recreate it even
-    // for a same-size signal change, and retry a failed mode only on change.
-    if (encoding == encoding_) {
+    // Remember the attempted input even if initialization itself fails.
+    if (width_ == w && height_ == h && encoding_ == encoding) {
         if (failed_) return false;
-        if (feature_ && width_ == w && height_ == h) return true;
+        if (feature_) return true;
     }
-    if (initialized_ || encoding != encoding_) {
-        if (initialized_) gpu.flush();
-        release();
-        encoding_ = encoding;
-    }
-    if (d3d12::adapter_vendor(gpu.device()) != 0x10de) return fail(L"NVIDIA adapter");
-    if (!start(gpu.device())) return false;
+    if (feature_) gpu.flush();
+    release_feature();
     width_ = w;
     height_ = h;
+    encoding_ = encoding;
+    if (!initialized_) {
+        if (d3d12::adapter_vendor(gpu.device()) != 0x10de) return fail(L"NVIDIA adapter");
+        if (!start(gpu.device())) {
+            // A failed capability query may have followed a successful init.
+            release();
+            failed_ = true;
+            return false;
+        }
+    }
+    auto result = call_ngx(driver.allocate, &params_);
+    if (result != ngx::kSuccess || !params_) return fail(L"parameters", result);
     auto heap = d3d12::heap(D3D12_HEAP_TYPE_DEFAULT);
     auto desc = d3d12::texture_desc(w, h, kFormat, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, kReadState, nullptr,
@@ -177,18 +182,23 @@ ID3D12Resource *Dlaa::evaluate(const StageFrame &f, ID3D12Resource *color, ID3D1
     return output_.Get();
 }
 
-void Dlaa::release() {
+void Dlaa::release_feature() {
     if (feature_) call_ngx(driver.release, feature_);
     if (params_) call_ngx(driver.destroy, params_);
+    feature_ = nullptr;
+    params_ = nullptr;
+    output_.Reset();
+    failed_ = reported_ = false;
+    last_time_ = 0;
+}
+
+void Dlaa::release() {
+    release_feature();
     // Pair the driver's process-level init with its plain Shutdown export.
     // Shutdown1(device) is for the separate feature runtime used by DLSS 5.
     if (initialized_) call_ngx(driver.shutdown);
-    feature_ = nullptr;
-    params_ = nullptr;
+    initialized_ = false;
     device_ = nullptr;
-    output_.Reset();
-    initialized_ = failed_ = reported_ = false;
-    last_time_ = 0;
 }
 
 }  // namespace glasir::native

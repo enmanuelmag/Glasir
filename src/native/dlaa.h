@@ -2,6 +2,8 @@
 #pragma once
 #include "ngx_abi.h"
 #include "seams.h"
+#include <functional>
+#include <utility>
 #include <wrl/client.h>
 
 namespace glasir::native {
@@ -13,12 +15,15 @@ public:
     bool prepare(Gpu &gpu, UINT width, UINT height, Encoding encoding);
     ID3D12Resource *evaluate(const StageFrame &frame, ID3D12Resource *color, ID3D12Resource *vectors,
                              ID3D12Resource *depth, bool reset);
+    void on_sdk_start(std::function<void()> f) { on_sdk_start_ = std::move(f); }
+    void release_feature();
     void release();
-    bool allocated() const { return feature_ || initialized_; }
+    bool allocated() const { return feature_ != nullptr; }
 
 private:
     bool start(ID3D12Device *device);
     bool fail(const wchar_t *step, ngx::Result result = ngx::kFail);
+    std::function<void()> on_sdk_start_;
     ID3D12Device *device_ = nullptr;
     ngx::Parameter *params_ = nullptr;
     ngx::Handle *feature_ = nullptr;

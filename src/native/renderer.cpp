@@ -64,6 +64,7 @@ void Renderer::start(const RenderSettings &s, std::recursive_mutex &imgui_m) {
         log(L"native: the test stage is on (GLASIR_NATIVE_TEST_STAGE): {}", test_ok_ ? L"an enhancer that marks the picture" : widen(why));
     }
     stage_timer_ok_ = stage_timer_.init(presenter_.device(), presenter_.direct_queue());
+    scaler_.on_sdk_start([this] { keep_device(); });
     island_.on_sdk_start([this] { keep_device(); });
     framegen_.on_sdk_start([this] { keep_device(); });
     stop_ = false;
@@ -194,13 +195,13 @@ void Renderer::apply_settings(double now) {
         rw = resize_w_;
         rh = resize_h_;
     }
-    // keep_enhancer: a new window size, DLSS 5's feature stays (it is made
-    // again only if its own input's size changed: dlss5_stage.h).
+    // A window resize keeps capture-sized DLAA and DLSS 5 history.
     auto release_stages = [&](bool keep_enhancer) {
         // Everything made for the old sizes or encoding goes; the GPU first lets go of it.
         if (presenter_.drawn()) presenter_.present();
         presenter_.flush();
-        scaler_.release();
+        if (keep_enhancer && s_.antialiasing == AntiAliasing::Dlaa) scaler_.release_scaling();
+        else scaler_.release();
         island_.release();
         test_.release();
         if (!keep_enhancer) dlss5_.release();
