@@ -1436,12 +1436,53 @@ def dlss5_tune_hdr():
     return good
 
 
+def dlss5_tune_dlaa():
+    # DLSS 5 can rewrite its output in place even when dedup holds the frame.
+    size = '1280x720'
+    r = Run(size=size, sets=['video.mode=sdr', 'frames.dedup=1', 'framegen.enabled=0',
+                             'dlss5.enabled=on', 'video.enhance_before_upscale=1', 'video.antialiasing=dlaa'],
+            source=SOFT_STILL.format(size=size), vf='scale=out_color_matrix=bt709:out_range=tv',
+            env={'GLASIR_D3D12_DEBUG': '1'})
+    try:
+        r.ipc('set_property', 'geometry', size)
+        if not wait_for(r, 'dlss5', 'on', 10):
+            return False
+        deadline = time.monotonic() + 10
+        while not any('NVIDIA DLAA evaluated' in line for line in log_lines()):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        shots = [take_screenshot(r)]
+        for value in (0, 100):
+            before = r.ipc.user('stage-runs')
+            r.ipc('script-message', 'glasir-dlss5-intensity', str(value))
+            if not wait_for(r, 'dlss5-intensity', value):
+                return False
+            deadline = time.monotonic() + 5
+            while r.ipc.user('stage-runs') == before:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.1)
+            shots.append(take_screenshot(r))
+        errors = r.ipc.user('d3d12-errors')
+        failed = r.ipc.user('antialiasing-failed')
+    finally:
+        code = r.finish()
+    if any(x is None or x.shape != (720, 1280, 3) for x in shots):
+        return False
+    delta = np.abs(shots[0] - shots[1]).mean()
+    restored = np.abs(shots[0] - shots[2]).mean()
+    print(f'  DLSS 5 before DLAA, still 100 -> 0 -> 100: mean change {delta:.3f}, '
+          f'restored error {restored:.3f}, D3D12 errors {errors}, exit {code}')
+    return delta > 0.15 and restored < 0.15 and failed is False and errors == 0 and clean_exit(code)
+
+
 def check_dlss5_tune(_):
     # The checks switch glasir.ini's [dlss5] keys: the file is put back as it was.
     path = os.path.join(APP, 'glasir.ini')
     saved = open(path, 'rb').read() if os.path.exists(path) else None
     try:
-        return all([dlss5_tune_sdr(), dlss5_tune_hdr()])
+        return all([dlss5_tune_sdr(), dlss5_tune_hdr(), dlss5_tune_dlaa()])
     finally:
         if saved is not None:
             with open(path, 'wb') as f:

@@ -126,7 +126,8 @@ void D3D12Scaler::release_scaling() {
 
 void D3D12Scaler::release() {
     release_scaling();
-    dlaa_.release();
+    // A change of encoding needs a new feature, but NGX belongs to the device.
+    dlaa_.release_feature();
     forget();
     last_temporal_ = {};
     for (Target *t : {&aa_, &edges_, &weights_,
@@ -139,6 +140,7 @@ void D3D12Scaler::release() {
 
 void D3D12Scaler::shutdown() {
     release();
+    dlaa_.release();
     lanczos_mid_pso_.Reset();
     lanczos_pso_.Reset();
     easu_pso_.Reset();

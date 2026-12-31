@@ -670,7 +670,13 @@ bool Renderer::process(Presenter::Upload &upload) {
             if (scaler_ok_ && scaler_.active()) f.input = scaler_.record(f);
         } else {
             IStage *stage = enhancer();
-            if (stage->active()) f.input = stage->record(f);
+            if (stage->active()) {
+                f.input = stage->record(f);
+                // Tuning can rewrite the same texture on a still frame. Only
+                // DLAA downstream of the enhancer needs a new result here.
+                if (!fresh && tuning_pending_ && s_.enhance_first && s_.antialiasing == AntiAliasing::Dlaa)
+                    scaler_.forget();
+            }
         }
         if (timed) stage_timer_.stamp(presenter_.list(), ++index);
     }
